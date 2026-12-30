@@ -7,6 +7,7 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
+import contextlib
 import datetime
 import json
 import logging
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import override
 
 import eccodes
-import netCDF4 as nc
+import netCDF4 as nc  # noqa: N813
 import numpy as np
 import yaml
 from numpy.typing import NDArray
@@ -183,9 +184,7 @@ class DataReaderIconDream(DataReaderTimestep):
         # Bail out if requested training window has no overlap
         if tw_handler.t_start >= data_end_time or tw_handler.t_end <= data_start_time:
             name = stream_info["name"]
-            _logger.warning(
-                f"{name} is not supported over data loader window. Stream is skipped."
-            )
+            _logger.warning(f"{name} is not supported over data loader window. Stream is skipped.")
             self.init_empty()
             return
 
@@ -457,9 +456,7 @@ class DataReaderIconDream(DataReaderTimestep):
         _logger.info(
             f"{ds_name}: data period: {data_start_time} to {data_end_time}, period={period}"
         )
-        _logger.info(
-            f"{ds_name}: {len(self.file_index)} files, {self.n_grid_points:,} grid cells"
-        )
+        _logger.info(f"{ds_name}: {len(self.file_index)} files, {self.n_grid_points:,} grid cells")
 
     # ------------------------------------------------------------------
     # File-index, coordinates, spatial filtering
@@ -467,12 +464,12 @@ class DataReaderIconDream(DataReaderTimestep):
 
     def _build_file_index(self) -> list[dict]:
         """Scan directories for daily GRIB files with caching; uses filename dates only."""
-        
+
         cache_dir = Path(os.path.expanduser("~/.cache/weathergen"))
         cache_dir.mkdir(parents=True, exist_ok=True)
         safe_path_name = str(self.base_path).replace("/", "_").strip("_")
         cache_file = cache_dir / f"icon_dream_index_{safe_path_name}.pkl"
-        
+
         if cache_file.exists():
             _logger.info(f"Loading cached ICON-DREAM file index from {cache_file}")
             try:
@@ -483,7 +480,7 @@ class DataReaderIconDream(DataReaderTimestep):
 
         _logger.info(f"Building file index for ICON-DREAM data in {self.base_path}...")
         index: list[dict] = []
-        
+
         for fpath in self.base_path.rglob("fc_R03B07_rea_ml.*"):
             date_str = fpath.name.rsplit(".", 1)[-1]
             if len(date_str) != 8 or not date_str.isdigit():
@@ -504,9 +501,9 @@ class DataReaderIconDream(DataReaderTimestep):
                     "end": end_dt,
                 }
             )
-            
+
         index = sorted(index, key=lambda x: x["start"])
-        
+
         try:
             with open(cache_file, "wb") as f:
                 pickle.dump(index, f)
@@ -514,7 +511,7 @@ class DataReaderIconDream(DataReaderTimestep):
             _logger.info(f"Saved ICON-DREAM file index cache to {cache_file}")
         except Exception as e:
             _logger.warning(f"Failed to save index cache: {e}")
-            
+
         return index
 
     def _load_coordinates(self, extpar_path: Path) -> None:
@@ -551,9 +548,9 @@ class DataReaderIconDream(DataReaderTimestep):
 
         self.latitudes = self.latitudes_full[self.cell_indices]
         self.longitudes = self.longitudes_full[self.cell_indices]
-        self.coords_template = np.stack(
-            [self.latitudes, self.longitudes], axis=1
-        ).astype(np.float32)
+        self.coords_template = np.stack([self.latitudes, self.longitudes], axis=1).astype(
+            np.float32
+        )
         self.n_grid_points = len(self.coords_template)
 
         if bbox or stride > 1:
@@ -660,10 +657,7 @@ class DataReaderIconDream(DataReaderTimestep):
             with idx_file.open("r") as f:
                 raw = json.load(f)
 
-            return {
-                (int(dt), sn, int(lev), str(es)): int(off)
-                for dt, sn, lev, es, off in raw
-            }
+            return {(int(dt), sn, int(lev), str(es)): int(off) for dt, sn, lev, es, off in raw}
         except (json.JSONDecodeError, OSError, ValueError, TypeError) as e:
             _logger.debug(f"Discarding unreadable offset cache {idx_file}: {e}")
             return None
@@ -687,10 +681,8 @@ class DataReaderIconDream(DataReaderTimestep):
             tmp.replace(idx_file)
         except OSError as e:
             _logger.warning(f"Failed to persist offset cache for {file_path}: {e}")
-            try:
+            with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
 
     def _get_offset_cache(self, file_path: Path) -> dict[tuple[int, str, int, str], int]:
         """
@@ -754,15 +746,11 @@ class DataReaderIconDream(DataReaderTimestep):
                     # Direct assignment auto-casts float64 -> float32 (data_buf is f32).
                     data_buf[ti, :, ci] = values[self.cell_indices]
                 except Exception as e:
-                    _logger.warning(
-                        f"Failed to read at offset {offset} in {file_path}: {e}"
-                    )
+                    _logger.warning(f"Failed to read at offset {offset} in {file_path}: {e}")
                 finally:
                     eccodes.codes_release(msg)
 
-    def _locate_message(
-        self, valid_time: NPDT64, ch_name: str
-    ) -> tuple[Path, int] | None:
+    def _locate_message(self, valid_time: NPDT64, ch_name: str) -> tuple[Path, int] | None:
         """Resolve (valid_time, channel) -> (file_path, byte_offset), or None if missing."""
         short_name, level, end_step = ICON_DREAM_CHANNEL_SPEC[ch_name]
         # The file holding valid_time T is named after T's calendar date, even for tp
@@ -833,20 +821,14 @@ class DataReaderIconDream(DataReaderTimestep):
     def _get(self, idx: TIndex, channels_idx: list[int]) -> ReaderData:
         (t_idxs, dtr) = self._get_dataset_idxs(idx)
 
-        if (
-            self.len == 0
-            or len(t_idxs) == 0
-            or len(channels_idx) == 0
-            or self.n_grid_points == 0
-        ):
+        if self.len == 0 or len(t_idxs) == 0 or len(channels_idx) == 0 or self.n_grid_points == 0:
             return ReaderData.empty(
                 num_data_fields=len(channels_idx), num_geo_fields=len(self.geoinfo_idx)
             )
 
         # Valid times = absolute datetimes for the dataset indices in this window.
-        valid_times = (
-            self.data_start_time.astype("datetime64[ns]")
-            + t_idxs * self.period.astype("timedelta64[ns]")
+        valid_times = self.data_start_time.astype("datetime64[ns]") + t_idxs * self.period.astype(
+            "timedelta64[ns]"
         )
 
         ch_names = [ICON_DREAM_CHANNELS[i] for i in channels_idx]
@@ -897,7 +879,7 @@ class DataReaderIconDream(DataReaderTimestep):
                             data_buf,
                         )
                     )
-                    
+
             for fut in futures:
                 fut.result()
 
@@ -911,9 +893,7 @@ class DataReaderIconDream(DataReaderTimestep):
         else:
             geoinfos = np.zeros((len(data), 0), dtype=np.float32)
 
-        rd = ReaderData(
-            coords=coords, geoinfos=geoinfos, data=data, datetimes=datetimes
-        )
+        rd = ReaderData(coords=coords, geoinfos=geoinfos, data=data, datetimes=datetimes)
         check_reader_data(rd, dtr)
         return rd
 
@@ -921,7 +901,5 @@ class DataReaderIconDream(DataReaderTimestep):
         # Best-effort shutdown of the decode pool — never raise from a destructor.
         executor = getattr(self, "_executor", None)
         if executor is not None:
-            try:
+            with contextlib.suppress(Exception):
                 executor.shutdown(wait=False)
-            except Exception:
-                pass
